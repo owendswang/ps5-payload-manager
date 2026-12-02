@@ -13,6 +13,7 @@
 #include "ps5_launcher.h"
 #include "slot.h"
 #include "log_server.h"
+#include "payload_api.h"
 
 int test_json_failure;
 _Atomic unsigned int test_mutation_calls, test_active_calls;
@@ -31,7 +32,10 @@ void log_server_set_active(void) { test_active_calls++; }
 #endif
 void pldmgr_notify(const char *fmt, ...) { (void)fmt; }
 #ifndef PLDMGR_TEST_REAL_CONFIG
-void config_read(PldmgrConfig *cfg) { memset(cfg, 0, sizeof(*cfg)); cfg->autoload_delay = 5; }
+void config_read(PldmgrConfig *cfg) {
+    memset(cfg, 0, sizeof(*cfg)); cfg->autoload_delay = 5;
+    cfg->payload_api_enabled = !getenv("PLDMGR_TEST_API_DISABLED");
+}
 int config_read_bool(const char *key, int fallback) { (void)key; return fallback; }
 int config_handle_set_json(const char *data) {
     test_config_saves++; test_mutation_calls++;
@@ -70,6 +74,9 @@ int slot_local_key(const char *name, char *out, size_t size) {
 }
 int ps5_launch_elf(const char *path) { (void)path; abort(); }
 int ps5_launch_elf_cancellable(const char *path, PayloadLaunchCancelled cancelled, void *context) { (void)path; (void)cancelled; (void)context; abort(); }
+/* Return-home is off in these fixtures; the autoload suite covers it. */
+int ps5_browser_running(void) { abort(); }
+int ps5_return_to_home(void) { abort(); }
 int payload_mgr_delete_payload(const char *key) { (void)key; test_mutation_calls++; return 0; }
 int payload_mgr_import_to_storage_mode(const char *filename, const char *path,
     const char *mode, const char *origin, const char *detail,
@@ -130,3 +137,24 @@ void log_stream_cleanup(void *cls) { free(cls); }
 
 int sources_clear_cache(void) { test_mutation_calls++; return 0; }
 size_t sources_icons_json(const char *id, char *buf, size_t size) { (void)id; return json(buf, size, "{\"icons\":{}}"); }
+
+/* Payload API backend: the HTTP layer's routing, policy and envelope are real. */
+int payload_api_info(int enabled, char *out, size_t size) {
+    snprintf(out, size, "{\"ok\":true,\"version\":\"test\",\"api\":%d,\"enabled\":%s}",
+             PAYLOAD_API_LEVEL, enabled ? "true" : "false");
+    return 200;
+}
+static int api_echo(const char *endpoint, const char *a, const char *b, char *out, size_t size) {
+    snprintf(out, size, "{\"ok\":true,\"endpoint\":\"%s\",\"first\":\"%s\",\"second\":\"%s\"}",
+             endpoint, a ? a : "(null)", b ? b : "(null)");
+    return 200;
+}
+int payload_api_status(const char *id, const char *refresh, char *out, size_t size) {
+    return api_echo("status", id, refresh, out, size);
+}
+int payload_api_update(const char *id, const char *slot, char *out, size_t size) {
+    test_mutation_calls++; return api_echo("update", id, slot, out, size);
+}
+int payload_api_launch(const char *id, const char *slot, char *out, size_t size) {
+    test_mutation_calls++; return api_echo("launch", id, slot, out, size);
+}
